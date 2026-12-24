@@ -33,9 +33,12 @@ jobs:
           gradle-version: '8.10.2'
 
       - name: Decode google-services.json (if secret is set)
-        if: ${{ secrets.GOOGLE_SERVICES_JSON != '' }}
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          echo "${{ secrets.GOOGLE_SERVICES_JSON }}" | base64 -d > app/google-services.json
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
+          fi
 
       - name: Run unit tests & build APK
         run: |
@@ -49,5 +52,5 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: lio-monitor-${{ inputs.build_type }}-apk
+          name: lio-monitor-${{ inputs.build_type || 'debug' }}-apk
           path: app/build/outputs/apk/**/*.apk
