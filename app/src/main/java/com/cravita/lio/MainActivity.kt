@@ -11,17 +11,27 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -36,6 +46,7 @@ import com.cravita.lio.ui.components.LivePulseDot
 import com.cravita.lio.ui.components.StatusPill
 import com.cravita.lio.ui.screens.*
 import com.cravita.lio.ui.theme.LioColors
+import com.cravita.lio.ui.theme.LioSpacing
 import com.cravita.lio.ui.theme.LioTheme
 
 class MainActivity : ComponentActivity() {
@@ -58,6 +69,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun LioApp(vm: LioViewModel = viewModel()) {
     val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val isConfigured by vm.isConfigured.collectAsState()
     val connState by vm.connectionState.collectAsState()
     val snapshotState by vm.snapshotState.collectAsState()
@@ -70,6 +82,7 @@ fun LioApp(vm: LioViewModel = viewModel()) {
 
     var tab by remember { mutableIntStateOf(0) }
     var selectedLogId by remember { mutableStateOf<String?>(null) }
+    var showSettings by remember { mutableStateOf(false) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -83,13 +96,8 @@ fun LioApp(vm: LioViewModel = viewModel()) {
         }
     }
 
-    // Proper foreground/background lifecycle management for SSE
-    LifecycleEventEffect(Lifecycle.Event.ON_START) {
-        vm.onForeground()
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        vm.onBackground()
-    }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.onForeground() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.onBackground() }
 
     if (!isConfigured) {
         val creds = vm.getCredentials()
@@ -101,6 +109,15 @@ fun LioApp(vm: LioViewModel = viewModel()) {
             }
         )
         return
+    }
+
+    if (showSettings) {
+        SettingsSheet(
+            initialCreds = vm.getCredentials(),
+            onDismiss = { showSettings = false },
+            onSaveCredentials = vm::validateAndConnect,
+            onLogout = vm::logout
+        )
     }
 
     val statusText = when (val st = connState) {
@@ -119,47 +136,37 @@ fun LioApp(vm: LioViewModel = viewModel()) {
     Scaffold(
         containerColor = LioColors.Bg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = LioColors.Surface),
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        LivePulseDot(connState)
-                        Spacer(Modifier.width(10.dp))
-                        Text("Lio", fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = LioColors.TextPrimary)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Monitor", fontWeight = FontWeight.Normal, fontSize = 18.sp, color = LioColors.TextSecondary)
-                    }
-                },
-                actions = {
-                    Box(Modifier.padding(end = 12.dp)) {
+            Column(Modifier.background(LioColors.Surface)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = LioColors.Surface),
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LivePulseDot(connState)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Lio", fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = LioColors.TextPrimary)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Monitor", fontWeight = FontWeight.Normal, fontSize = 18.sp, color = LioColors.TextSecondary)
+                        }
+                    },
+                    actions = {
                         StatusPill(text = statusText, color = statusColor)
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(Icons.Default.Settings, contentDescription = "Settings", tint = LioColors.TextSecondary)
+                        }
                     }
-                }
-            )
+                )
+                HorizontalDivider(color = LioColors.Border)
+            }
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = LioColors.Surface,
-                tonalElevation = 0.dp,
-                windowInsets = NavigationBarDefaults.windowInsets
-            ) {
-                NavigationBarItem(
-                    selected = tab == 0, onClick = { tab = 0; vm.clearActionMessage() },
-                    icon = { Icon(Icons.Default.Speed, null) }, label = { Text("Overview") }
-                )
-                NavigationBarItem(
-                    selected = tab == 1, onClick = { tab = 1; vm.clearActionMessage() },
-                    icon = { Icon(Icons.Default.Public, null) }, label = { Text("Traffic") }
-                )
-                NavigationBarItem(
-                    selected = tab == 2, onClick = { tab = 2; vm.clearActionMessage() },
-                    icon = { Icon(Icons.Default.Dns, null) }, label = { Text("Services") }
-                )
-                NavigationBarItem(
-                    selected = tab == 3, onClick = { tab = 3; vm.clearActionMessage() },
-                    icon = { Icon(Icons.Default.Notifications, null) }, label = { Text("Alerts") }
-                )
-            }
+            LioBottomBar(
+                selectedTab = tab,
+                onSelect = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    tab = it
+                    vm.clearActionMessage()
+                }
+            )
         }
     ) { pad ->
         Box(
@@ -170,34 +177,89 @@ fun LioApp(vm: LioViewModel = viewModel()) {
                 .fillMaxSize()
         ) {
             val snap = (snapshotState as? UiState.Success)?.data
-            when (tab) {
-                0 -> OverviewScreen(
-                    snapshotState = snapshotState,
-                    historyState = historyState,
-                    selectedRange = selectedRange,
-                    onRangeChange = vm::selectRange,
-                    onRetry = vm::reconnect
-                )
-                1 -> TrafficScreen(snap?.traffic)
-                2 -> ServicesScreen(
-                    pm2 = snap?.pm2.orEmpty(),
-                    logsState = logsState,
-                    selectedLogId = selectedLogId,
-                    actionMessage = actionMessage,
-                    onSelectLog = { selectedLogId = it },
-                    onLoadLogs = vm::loadLogs,
-                    onRestartService = vm::restartService
-                )
-                3 -> AlertsScreen(
-                    alertsState = alertsState,
-                    fcmStatus = fcmStatus,
-                    initialCreds = vm.getCredentials(),
-                    actionMessage = actionMessage,
-                    onRefreshAlerts = vm::loadAlerts,
-                    onTestAlert = vm::sendTestAlert,
-                    onSaveCredentials = vm::validateAndConnect,
-                    onLogout = vm::logout
-                )
+            Crossfade(targetState = tab, label = "tab") { currentTab ->
+                when (currentTab) {
+                    0 -> OverviewScreen(
+                        snapshotState = snapshotState,
+                        historyState = historyState,
+                        selectedRange = selectedRange,
+                        onRangeChange = vm::selectRange,
+                        onRetry = vm::reconnect
+                    )
+                    1 -> TrafficScreen(snap?.traffic)
+                    2 -> ServicesScreen(
+                        pm2 = snap?.pm2.orEmpty(),
+                        logsState = logsState,
+                        selectedLogId = selectedLogId,
+                        actionMessage = actionMessage,
+                        onSelectLog = { selectedLogId = it },
+                        onLoadLogs = vm::loadLogs,
+                        onRestartService = vm::restartService
+                    )
+                    3 -> AlertsScreen(
+                        alertsState = alertsState,
+                        fcmStatus = fcmStatus,
+                        actionMessage = actionMessage,
+                        onRefreshAlerts = vm::loadAlerts,
+                        onTestAlert = vm::sendTestAlert
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LioBottomBar(selectedTab: Int, onSelect: (Int) -> Unit) {
+    val items = listOf(
+        "Overview" to Icons.Default.Speed,
+        "Traffic" to Icons.Default.Public,
+        "Services" to Icons.Default.Dns,
+        "Alerts" to Icons.Default.Notifications
+    )
+    Surface(color = LioColors.Surface) {
+        Column {
+            HorizontalDivider(color = LioColors.Border)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .height(58.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items.forEachIndexed { idx, (label, icon) ->
+                    val active = selectedTab == idx
+                    val col = if (active) LioColors.Cyan else LioColors.TextMuted
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { onSelect(idx) }
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .width(20.dp)
+                                .height(2.5.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(if (active) LioColors.Cyan else LioColors.Surface)
+                        )
+                        Spacer(Modifier.height(5.dp))
+                        Icon(icon, contentDescription = label, tint = col, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            label,
+                            fontSize = 10.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            color = col
+                        )
+                    }
+                }
             }
         }
     }
